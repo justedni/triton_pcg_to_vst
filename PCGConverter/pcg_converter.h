@@ -119,6 +119,7 @@ private:
 	KorgBank* findDependencyBank(KorgPCG* pcg, int depBank);
 
 	ProgParam* findParamByKey(EPatchMode mode, PCG_Converter::ParamList& content, const std::string& key);
+	static void resetParams(ParamList& content, const ParamList& templateParams);
 	void patchValue(EPatchMode mode, ParamList& content, const std::string& jsonName, int value);
 
 	void patchCombiUnusedValues(ParamList& content, const std::string& prefix);
@@ -158,6 +159,9 @@ private:
 	ParamList m_dictProgParams;
 	ParamList m_dictCombiParams;
 
+	ParamList m_templateProgParams;
+	ParamList m_templateCombiParams;
+
 	KorgPCG* m_factoryPcg = nullptr;
 
 	std::function<void(const std::string&)> m_logFunc;
@@ -186,6 +190,7 @@ private:
 		int dataOffset = 0;
 	};
 	static std::vector<GMBankData> m_mappedGMInfo;
+	static std::map<int, int> m_gmDrumKitOffsets;
 
 	static std::map<std::string, int> m_mapProgram_keyToId;
 	static std::map<std::string, int> m_mapCombi_keyToId;

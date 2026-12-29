@@ -30,8 +30,14 @@ std::map<std::string, int> PCG_Converter::m_mapCombi_keyToId;
 
 std::vector<char> PCG_Converter::m_gmData;
 std::vector<PCG_Converter::GMBankData> PCG_Converter::m_mappedGMInfo;
+std::map<int, int> PCG_Converter::m_gmDrumKitOffsets;
 
 const int CustomProgramBufferSize = 540;
+
+const uint32_t kUserBankId = 0x20000;
+const uint32_t kUserBankSize = 16;
+const uint32_t kFirstDrumKitBankSize = 16;
+const uint32_t kFirstArpBankSize = 200;
 
 PCG_Converter::PCG_Converter(
 	EnumKorgModel model,
@@ -64,6 +70,8 @@ PCG_Converter::PCG_Converter(const PCG_Converter& other, const std::string destF
 {
 	m_dictProgParams = other.m_dictProgParams;
 	m_dictCombiParams = other.m_dictCombiParams;
+	m_templateProgParams = other.m_templateProgParams;
+	m_templateCombiParams = other.m_templateCombiParams;
 	m_factoryPcg = other.m_factoryPcg;
 	m_mappedGMInfo = other.m_mappedGMInfo;
 }
@@ -149,6 +157,9 @@ bool PCG_Converter::retrieveTemplatesData()
 	getAllData(templateProgDoc, m_dictProgParams, m_mapProgram_keyToId);
 	getAllData(templateCombiDoc, m_dictCombiParams, m_mapCombi_keyToId);
 
+	m_templateProgParams = m_dictProgParams;
+	m_templateCombiParams = m_dictCombiParams;
+
 	initIdMaps = false;
 	return true;
 }
@@ -203,8 +214,12 @@ bool PCG_Converter::retrieveGMData()
 		auto presetName = std::string(ptr, 16);
 		gmPresetsInfo.emplace_back(std::string(presetName), currentOffset);
 
-		if (std::find(kDrumKitNames.begin(), kDrumKitNames.end(), removeStrSpaces(presetName)) != kDrumKitNames.end())
+		auto drumKit = std::find(kDrumKitNames.begin(), kDrumKitNames.end(), removeStrSpaces(presetName));
+		if (drumKit != kDrumKitNames.end())
 		{
+			constexpr const int firstGMDrumKit = 144;
+			m_gmDrumKitOffsets[firstGMDrumKit + static_cast<int>(drumKit - kDrumKitNames.begin())] = currentOffset;
+
 			ptr += drumkitChunkSize;
 			currentOffset += drumkitChunkSize;
 		}
@@ -500,33 +515,6 @@ int PCG_Converter::getPCGValue(unsigned char* data, TritonStruct& info)
 	return result;
 }
 
-std::string getPresetNameSafe(const std::string& presetName)
-{
-	auto safePresetName = std::string(presetName);
-	std::string backslash = "\"";
-	std::string escapedBackslash = "\\\"";
-
-	std::vector<size_t> positions;
-
-	size_t pos = safePresetName.find(backslash, 0);
-	while (pos != std::string::npos)
-	{
-		positions.push_back(pos);
-		pos = safePresetName.find(backslash, pos + 1);
-	}
-
-	int total = static_cast<int>(positions.size());
-	if (total > 0)
-	{
-		for (int i = total - 1; i >= 0; i--)
-		{
-			safePresetName.replace(positions[i], backslash.size(), escapedBackslash);
-		}
-	}
-
-	return safePresetName;
-}
-
 std::pair<int, std::string> PCG_Converter::getCategory(EPatchMode mode, EnumKorgModel model, const PCG_Converter::ParamList& content)
 {
 	const bool isCombi = (mode == EPatchMode::Combi);
@@ -567,7 +555,7 @@ std::pair<int, std::string> PCG_Converter::getCategory(EPatchMode mode, EnumKorg
 
 void PCG_Converter::jsonWriteHeaderBegin(std::ostream& json, const std::string& presetName, EPatchMode mode, EnumKorgModel model, const PCG_Converter::ParamList& content)
 {
-	auto safePresetName = getPresetNameSafe(presetName);
+	auto safePresetName = Helpers::escapeJsonString(presetName);
 	auto [categoryId, categoryName] = getCategory(mode, model, content);
 	json << "{\"version\": 1280, \"general_program_information\": {";
 	json << "\"name\": \"" << safePresetName << "\", \"category\": \"" << categoryName << "\", \"categoryIndex\": " << categoryId << ", ";
@@ -591,7 +579,7 @@ void PCG_Converter::jsonWriteTimbers(std::ostream& json, const std::vector<Timbe
 	for(auto& timber : timbers)
 	{
 		if (bAddComma) json << ", ";
-		auto safeProgramName = getPresetNameSafe(timber.programName);
+		auto safeProgramName = Helpers::escapeJsonString(timber.programName);
 		json << "{\"timbre_name\":\"" << safeProgramName << "\", \"bank_name\" : \"" << timber.bankName;
 		json << "\", \"program_number\" : " << timber.programId << "}";
 
@@ -634,6 +622,7 @@ void PCG_Converter::patchProgramToStream(int bankId, int presetId, const std::st
 {
 	const auto mode = EPatchMode::Program;
 	auto& content = m_dictProgParams;
+	resetParams(content, m_templateProgParams);
 	auto bankNumber = Helpers::getVSTBankNumber(mode, targetLetter, m_targetModel);
 
 	patchInnerProgram(content, "prog_", data, presetName, mode);
@@ -698,6 +687,18 @@ PCG_Converter::ProgParam* PCG_Converter::findParamByKey(EPatchMode mode, PCG_Con
 	return &(found->second);
 }
 
+void PCG_Converter::resetParams(PCG_Converter::ParamList& content, const PCG_Converter::ParamList& templateParams)
+{
+	assert(content.size() == templateParams.size());
+	auto source = templateParams.begin();
+	for (auto& param : content)
+	{
+		assert(param.first == source->first);
+		param.second.value = source->second.value;
+		++source;
+	}
+}
+
 void PCG_Converter::patchValue(EPatchMode mode, PCG_Converter::ParamList& content, const std::string& jsonName, int value)
 {
 	auto* found = findParamByKey(mode, content, jsonName);
@@ -727,9 +728,7 @@ void PCG_Converter::patchCombiUnusedValues(PCG_Converter::ParamList& content, co
 		{ "arpeggiator_top_key", 0 },
 		{ "arpeggiator_bottom_key", 0 },
 		{ "arpeggiator_top_velocity", 1 },
-		{ "arpeggiator_bottom_velocity", 1 },
-		{ "osc_1_low_start_offset", 0 },
-		{ "osc_2_low_start_offset", 0 }
+		{ "arpeggiator_bottom_velocity", 1 }
 	};
 
 	for (auto& ignoredParam : ignoredParams)
@@ -757,7 +756,6 @@ void PCG_Converter::patchProgramUnusedValues(EPatchMode mode, PCG_Converter::Par
 
 	std::vector<ProgramPatch> allPatches =
 	{
-		{ { "common_oscillator_mode", 2 }, {{ "osc_1_output_use_drum_kit_setting", 1 }} },
 		{ { "osc_1_low_sample_no.", 4095 }, {{ "osc_1_low_sample_no.", 999 }} }, // N/A patch
 		{ { "osc_2_low_sample_no.", 4095 }, {{ "osc_2_low_sample_no.", 999 }} }, // N/A patch
 	};
@@ -833,10 +831,7 @@ void PCG_Converter::postPatchCombi(ParamList& content)
 	{
 		auto jsonName = utils::string_format("combi_timbre_%d_program_bank", timbre.id);
 		auto* found = findParamByKey(EPatchMode::Combi, content, jsonName);
-		if (found->value >= 6 && found->value <= 16) // GM banks
-			found->value -= 2;
-		else if (found->value >= 17)
-			found->value--;
+		found->value = Helpers::getVSTProgramBankIndex(found->value, m_targetModel);
 	}
 }
 
@@ -886,6 +881,31 @@ void PCG_Converter::patchSharedConversions(EPatchMode mode, PCG_Converter::Param
 	}
 }
 
+unsigned char* findNumberedItem(KorgBanks* banks, EnumKorgModel model, uint32_t number, uint32_t firstBankSize)
+{
+	if (!banks)
+		return nullptr;
+
+	const bool knownLayout = (model == EnumKorgModel::KORG_TRITON || model == EnumKorgModel::KORG_TRITON_EXTREME);
+
+	uint32_t nextNumber = 0;
+	for (uint32_t i = 0; i < banks->count; i++)
+	{
+		auto* bank = banks->bank[i];
+
+		uint32_t firstNumber = nextNumber;
+		if (knownLayout)
+			firstNumber = bank->bank < kUserBankId ? 0 : firstBankSize + (bank->bank - kUserBankId) * kUserBankSize;
+
+		if (number >= firstNumber && number - firstNumber < bank->count)
+			return bank->item[number - firstNumber]->data;
+
+		nextNumber = firstNumber + bank->count;
+	}
+
+	return nullptr;
+}
+
 void PCG_Converter::patchArpeggiator(PCG_Converter::ParamList& content, const std::string& prefix,
 	const std::string& patternNoKey, unsigned char* data, EPatchMode mode)
 {
@@ -924,7 +944,6 @@ void PCG_Converter::patchArpeggiator(PCG_Converter::ParamList& content, const st
 	}
 	else
 	{
-		KorgBanks* arpBanks = m_pcg->Arpeggio;
 		if (!m_pcg->Arpeggio)
 		{
 			static bool bWarnAboutArppegios = true;
@@ -934,39 +953,20 @@ void PCG_Converter::patchArpeggiator(PCG_Converter::ParamList& content, const st
 				log("  This message is only printed once.\n");
 				bWarnAboutArppegios = false;
 			}
-			arpBanks = m_factoryPcg->Arpeggio;
-
-			if (!arpBanks)
-			{
-				std::cerr << "\tFactory PCG doesn't contain user arpeggiators!";
-				return;
-			}
 		}
 
 		patternNo -= 5;
 
-		KorgBank* foundBank = nullptr;
-		for (uint32_t i = 0; i < arpBanks->count; i++)
-		{
-			auto* arpBank = arpBanks->bank[i];
-			if (patternNo >= arpBank->count)
-			{
-				patternNo -= arpBank->count;
-				continue;
-			}
-			foundBank = arpBank;
-			break;
-		}
+		auto* arpData = findNumberedItem(m_pcg->Arpeggio, m_pcg->model, patternNo, kFirstArpBankSize);
+		if (!arpData)
+			arpData = findNumberedItem(m_factoryPcg->Arpeggio, m_factoryPcg->model, patternNo, kFirstArpBankSize);
 
-		if (!foundBank)
+		if (!arpData)
 		{
-			log("  Couldn't find arp. pattern " + std::to_string(foundRef->value) + "in PCG\n");
+			log("  Couldn't find arp. pattern " + std::to_string(foundRef->value) + " in PCG\n");
 		}
 		else
 		{
-			auto* item = foundBank->item[patternNo];
-			auto* arpData = item->data;
-
 			for (auto& conversion : arpeggiator_global_conversions)
 			{
 				auto jsonName = utils::string_format("%spattern_parameter_%s", prefix.c_str(), conversion.jsonParam.c_str());
@@ -1000,54 +1000,40 @@ void PCG_Converter::patchDrumKit(PCG_Converter::ParamList& content, const std::s
 
 	foundRef = findParamByKey(mode, content, utils::string_format("%sosc_1_hi_sample_no.", prefix.c_str()));
 
-	if (foundRef->value > 127)
-		foundRef->value -= 9;
-
+	foundRef->value = Helpers::convertDrumKitNo(foundRef->value);
 	const auto drumKitNo = foundRef->value;
 
-	KorgBanks* drumkitBanks = m_pcg->Drumkit;
-	if (!m_pcg->Drumkit)
+	unsigned char* drumData = nullptr;
+	if (Helpers::isGMDrumKit(drumKitNo))
 	{
-		static bool bWarnAboutDrumkits = true;
-		if (bWarnAboutDrumkits)
-		{
-			log("  Important: no user Drum Kits are stored in this PCG -> defaulting to factory PCG\n");
-			log("  This message is only printed once.\n");
-			bWarnAboutDrumkits = false;
-		}
-		drumkitBanks = m_factoryPcg->Drumkit;
-
-		if (!drumkitBanks)
-		{
-			log("  Factory PCG doesn't contain user Drum Kits!");
-			return;
-		}
-	}
-
-	uint32_t idLookup = drumKitNo;
-
-	KorgBank* foundBank = nullptr;
-	for (uint32_t i = 0; i < drumkitBanks->count; i++)
-	{
-		auto* bank = drumkitBanks->bank[i];
-		if (idLookup >= bank->count)
-		{
-			idLookup -= bank->count;
-			continue;
-		}
-		foundBank = bank;
-		break;
-	}
-
-	if (!foundBank)
-	{
-		log("  Couldn't find user Drum kit " + std::to_string(drumKitNo) + "\n");
+		auto found = m_gmDrumKitOffsets.find(drumKitNo);
+		if (found != m_gmDrumKitOffsets.end())
+			drumData = (unsigned char*)m_gmData.data() + found->second;
 	}
 	else
 	{
-		auto* item = foundBank->item[idLookup];
-		auto* drumData = item->data;
+		if (!m_pcg->Drumkit)
+		{
+			static bool bWarnAboutDrumkits = true;
+			if (bWarnAboutDrumkits)
+			{
+				log("  Important: no user Drum Kits are stored in this PCG -> defaulting to factory PCG\n");
+				log("  This message is only printed once.\n");
+				bWarnAboutDrumkits = false;
+			}
+		}
 
+		drumData = findNumberedItem(m_pcg->Drumkit, m_pcg->model, drumKitNo, kFirstDrumKitBankSize);
+		if (!drumData)
+			drumData = findNumberedItem(m_factoryPcg->Drumkit, m_factoryPcg->model, drumKitNo, kFirstDrumKitBankSize);
+	}
+
+	if (!drumData)
+	{
+		log("  Couldn't find Drum kit " + std::to_string(drumKitNo) + "\n");
+	}
+	else
+	{
 		int noteId = 0;
 		for (auto& note : drumkit_notes)
 		{
@@ -1166,6 +1152,7 @@ void PCG_Converter::patchCombiToStream(int bankId, int presetId, const std::stri
 		const std::string& targetLetter, std::ostream& out_stream)
 {
 	auto& content = m_dictCombiParams;
+	resetParams(content, m_templateCombiParams);
 	const auto mode = EPatchMode::Combi;
 
 	for (auto& conversion : combi_conversions)
@@ -1287,12 +1274,33 @@ void PCG_Converter::patchCombiToStream(int bankId, int presetId, const std::stri
 
 		if (!processed)
 		{
-			if (Helpers::isGMBank(prog.bank))
+			if (prog.bank == 5)
+				log("  MOSS programs are not supported by the VST (timber " + std::to_string(iTimber) + ": F:" + std::to_string(prog.program) + ") -> using program A:000\n");
+			else if (Helpers::isGMBank(prog.bank))
 				log("  Couldn't locate GM program for timber " + std::to_string(iTimber) + ": " + std::to_string(prog.bank) + ":" + std::to_string(prog.program) + "\n");
 			else
 				log("  Unknown bank/program for timber " + std::to_string(iTimber) + ": " + std::to_string(prog.bank) + ":" + std::to_string(prog.program) + "\n");
+
+			// Fallback: using program A:000
+			prog.bank = 0;
+			prog.program = 0;
+			patchValue(mode, content, prefix + "program_bank", prog.bank);
+			patchValue(mode, content, prefix + "program_no", prog.program);
+
+			progBank = findDependencyBank(m_pcg, prog.bank);
+			if (!progBank)
+				progBank = findDependencyBank(m_factoryPcg, prog.bank);
+
+			if (progBank)
+			{
+				auto* progItem = progBank->item[prog.program];
+				programName = std::string((char*)progItem->data, 16);
+				patchInnerProgram(content, prefix, progItem->data, programName, EPatchMode::Combi);
+				processed = true;
+			}
 		}
-		else
+
+		if (processed)
 		{
 			patchDrumKit(content, prefix, data, mode);
 			patchProgramUnusedValues(mode, content, prefix);

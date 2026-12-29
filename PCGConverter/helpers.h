@@ -38,10 +38,16 @@ public:
 	static std::string bankIdToLetter(int bankId);
 	static std::string pcgProgBankIdToLetter(int bankId);
 	static bool isGMBank(int bankId);
+	static int getVSTProgramBankIndex(int pcgBankId, EnumKorgModel model);
 	static int bankPcgIdToId(int bankId);
+
+	static bool isGMDrumKit(int vstDrumKitNo);
+	static int convertDrumKitNo(int pcgDrumKitNo);
 
 	static int getVSTBankNumber(EPatchMode type, const std::string& letter, EnumKorgModel model);
 	static std::string getVSTProgramBankName(int bankId, EnumKorgModel model);
+
+	static std::string escapeJsonString(const std::string& text);
 
 	static std::string getUniqueId(std::string bankLetter, int presetId);
 

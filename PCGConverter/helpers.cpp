@@ -44,6 +44,32 @@ bool Helpers::isGMBank(int bankId)
 	return (bankId >= 6 && bankId <= 16);
 }
 
+int Helpers::getVSTProgramBankIndex(int pcgBankId, EnumKorgModel model)
+{
+	if (isGMBank(pcgBankId))
+		return pcgBankId - (model == EnumKorgModel::KORG_TRITON_EXTREME ? 1 : 2);
+
+	return pcgBankId >= 17 ? pcgBankId - 1 : pcgBankId;
+}
+
+int Helpers::convertDrumKitNo(int pcgDrumKitNo)
+{
+	if (pcgDrumKitNo < 64) // User
+		return pcgDrumKitNo;
+	else if (pcgDrumKitNo >= 64 && pcgDrumKitNo <= 72) // GM
+		return pcgDrumKitNo + 80;
+	if (pcgDrumKitNo >= 73 && pcgDrumKitNo <= 152) // VST drum kits or GM
+		return pcgDrumKitNo - 9;
+
+	assert(false);
+	return pcgDrumKitNo;
+}
+
+bool Helpers::isGMDrumKit(int vstDrumKitNo)
+{
+	return (vstDrumKitNo >= 144 && vstDrumKitNo <= 152);
+}
+
 std::string Helpers::pcgProgBankIdToLetter(int bankId)
 {
 	auto found = std::find_if(bank_definitions.begin(), bank_definitions.end(), [&bankId](auto& e) { return e.shortId == bankId; });
@@ -125,6 +151,26 @@ std::string Helpers::getVSTProgramBankName(int bankId, EnumKorgModel model)
 		bank_name += Helpers::pcgProgBankIdToLetter(bankId);
 		return bank_name;
 	}
+}
+
+std::string Helpers::escapeJsonString(const std::string& text)
+{
+	std::string result;
+	for (unsigned char c : text)
+	{
+		if (c == '"' || c == '\\')
+		{
+			result += '\\';
+			result += static_cast<char>(c);
+		}
+		else if (c < 0x20)
+			result += ' ';
+		else if (c >= 0x7F)
+			result += utils::string_format("\\u%04x", static_cast<int>(c));
+		else
+			result += static_cast<char>(c);
+	}
+	return result;
 }
 
 std::string Helpers::getUniqueId(std::string bankLetter, int presetId)
