@@ -349,6 +349,14 @@ bool doUnitTest(const PCG_Converter* converterTemplate, KorgPCG* pcg, EPatchMode
 			}
 		}
 
+		// Triton VST version 1281 doesn't export knob1 to knob4 anymore
+		while (generatedParamId < generatedParamsCount
+			&& generatedParams[generatedParamId]["index"].GetInt() < refParamIndex
+			&& std::string(generatedParams[generatedParamId]["key"].GetString()).rfind(jsonPrefix + "knob", 0) == 0)
+		{
+			generatedParamId++;
+		}
+
 		if (generatedParamId >= generatedParamsCount)
 			break;
 
