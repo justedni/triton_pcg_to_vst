@@ -6,10 +6,7 @@
 <a href="https://github.com/justedni/triton_pcg_to_vst/actions/workflows/build-linux.yml?query=event%3Apush"><img src="https://github.com/justedni/triton_pcg_to_vst/actions/workflows/build-linux.yml/badge.svg" /></a>
 </p>
 
-
-The tool is finished! Thanks everyone for your patience! (please check the "Releases" section to download Windows executables)
-
-This is a tool to convert PCG files saved from any physical Triton keyboard/module, into the .patch (json) format used by the Triton and Triton Extreme VST plugins. It comes in two versions: with GUI and command line.
+This is a tool to convert PCG files saved from any physical Triton keyboard/module, to the .patch format used by the Triton and Triton Extreme VST plugins. It comes in two versions: with GUI and command line. You'll find pre-built bundles for Windows, macOS and Linux in the "Releases" section.
 
 ## Documentation
 ### GUI
@@ -54,7 +51,7 @@ I've manually exported to .patch files more than 500 programs/combis from the Tr
 ## Known limitations
 - the VSTs only have 4 user bank slots, which is why you cannot export more than 4 banks. But you can always do multiple exports and move the files around whenever you want!
 - since it is not possible to import user samples in the VSTs, if you have PCG Programs that use samples from bank 1 (RAM), they won't be exported properly. If only Korg could implement that feature!
-- please use a legit copy of the Korg VSTs. The exported patch files won't work on old versions of the VSTs, the json format has changed. Supported versions are: Triton VST 1.4.1 and Triton Extreme VST 1.1.1.
+- please use a legit copy of the Korg VSTs. The exported patch files won't work on old versions of the VSTs, the json format has changed. Supported versions are: Triton VST 1.4.7 and Triton Extreme VST 1.1.1.
 
 ## Notes about Combis
 A Combi references up to 8 Timbers (programs). On a real Triton keyboard, you need the Programs to be loaded at the same time as the Combis for them to work.
