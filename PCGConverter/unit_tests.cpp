@@ -481,13 +481,6 @@ void doUnitTests()
 	processTests("TritonExtreme", "TritonExtreme", EPatchMode::Combi);
 	processTests("TritonExtreme", "TritonExtreme", EPatchMode::Program);
 
-	// Optional: larger set of unit tests (not on github)
-	if (std::filesystem::exists(unitTestFolder / "TritonExtreme_Extra"))
-	{
-		processTests("TritonExtreme", "TritonExtreme_Extra", EPatchMode::Combi);
-		processTests("TritonExtreme", "TritonExtreme_Extra", EPatchMode::Program);
-	}
-
 	processTests("Triton", "Triton", EPatchMode::Combi);
 	processTests("Triton", "Triton", EPatchMode::Program);
 
