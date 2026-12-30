@@ -42,6 +42,7 @@ public:
 	static int bankPcgIdToId(int bankId);
 
 	static bool isGMDrumKit(int vstDrumKitNo);
+	static int getGMDrumProgram(int program);
 	static int convertDrumKitNo(int pcgDrumKitNo);
 
 	static int getVSTBankNumber(EPatchMode type, const std::string& letter, EnumKorgModel model);

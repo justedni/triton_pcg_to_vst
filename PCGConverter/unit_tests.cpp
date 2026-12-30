@@ -6,6 +6,7 @@
 
 #include <sstream>
 #include <map>
+#include <set>
 #include <iostream>
 #include <filesystem>
 #include <assert.h>
@@ -17,6 +18,28 @@
 
 #include "rapidjson/document.h"
 #include "rapidjson/istreamwrapper.h"
+
+enum class EKnownVSTBug
+{
+	LowStartOffset,			// Combis: the low start offset of the timbres doesn't correspond to what is written in their program.
+	GMBankIndex,			// Combis: the GM banks of the timbres (5 to 15) are exported with an index minus 1
+	RawDrumKitNumber,		// Combis: drum kit number in drum timbre is wrong, it's using the PCG ID instead of the VST's
+	EmptyGMDrumKit,			// Combis: GM drum kits are exported empty, but they are correct in a program
+	MossTimbre,				// MOSS programs don't exist in the VST, they default back to program A000, but the VST still writes the prog number
+	BankEPlaceholderName,	// Bank E is hidden in the VST, all names have placeholders ("InitialCombiE000")
+};
+
+static const std::map<EKnownVSTBug, std::string> kKnownVSTBugNames = {
+	{ EKnownVSTBug::GMBankIndex, "GM bank index of a timbre" },
+	{ EKnownVSTBug::RawDrumKitNumber, "raw drum kit number in a combi" },
+	{ EKnownVSTBug::EmptyGMDrumKit, "empty GM drum kit in a combi" },
+	{ EKnownVSTBug::MossTimbre, "MOSS timbre" },
+	{ EKnownVSTBug::BankEPlaceholderName, "placeholder name in the bank E" },
+};
+
+static std::map<EKnownVSTBug, std::set<std::string>> s_knownVSTBugs;
+
+static const std::string kGMDrumBank = "GM_Drum_";
 
 bool doUnitTest(const PCG_Converter* converterTemplate, KorgPCG* pcg, EPatchMode type, const std::string& unitTestFolder,
 	const std::string& pcgBankLetter, int pcgProgId, const std::string& patchRefName, std::string& outLog)
@@ -41,7 +64,7 @@ bool doUnitTest(const PCG_Converter* converterTemplate, KorgPCG* pcg, EPatchMode
 
 	auto isIgnoredParamForUnitTest = [](const std::string& paramName)
 	{
-		// There's a bug in the VST: factory Combis are not setting this param correctly (it's different from the value in the Program)
+		// Bug in the VST (EKnownVSTBug::LowStartOffset): factory Combis are not setting this param correctly (it's different from the value in the Program)
 		return (paramName.find("combi_timbre") != std::string::npos && paramName.find("low_start_offset") != std::string::npos);
 	};
 
@@ -53,7 +76,10 @@ bool doUnitTest(const PCG_Converter* converterTemplate, KorgPCG* pcg, EPatchMode
 
 	auto converter = PCG_Converter(*converterTemplate, unitTestFolder);
 
-	KorgBank* foundBank = nullptr;
+	unsigned char* itemData = nullptr;
+
+	if (pcgBankLetter == kGMDrumBank) // Not in the PCG
+		itemData = PCG_Converter::findGMProgram(16, pcgProgId);
 
 	for (uint32_t i = 0; i < container->count; i++)
 	{
@@ -62,20 +88,26 @@ bool doUnitTest(const PCG_Converter* converterTemplate, KorgPCG* pcg, EPatchMode
 
 		if (bankLetter == pcgBankLetter)
 		{
-			foundBank = bank;
+			assert(pcgProgId >= 0 && pcgProgId < 128);
+			itemData = (unsigned char*)bank->item[pcgProgId]->data;
 			break;
 		}
 	}
 
-	assert(pcgProgId >= 0 && pcgProgId < 128);
-	assert(foundBank);
-	auto* item = foundBank->item[pcgProgId];
-	std::string pcgPresetName = std::string((char*)item->data, 16);
+	if (!itemData)
+	{
+		outLog.append("\terror: preset not found\n");
+		return false;
+	}
+
+	std::string pcgPresetName = std::string((char*)itemData, 16);
+	if (pcgBankLetter == kGMDrumBank)
+		pcgPresetName = pcgPresetName.substr(0, pcgPresetName.rfind(" Kit")); // "ROOM Kit" is named "ROOM" in the VST
 
 	std::stringstream generatedStream;
-	converter.patchToStream(type, 0, pcgProgId, pcgPresetName, (unsigned char*)item->data, "A", generatedStream);
+	converter.patchToStream(type, 0, pcgProgId, pcgPresetName, itemData, "A", generatedStream);
 
-	auto refPath = unitTestFolder + subfolder + "\\" + patchRefName;
+	auto refPath = unitTestFolder + subfolder + "/" + patchRefName;
 
 	std::ifstream refIfs(refPath);
 	if (!refIfs.is_open())
@@ -98,6 +130,22 @@ bool doUnitTest(const PCG_Converter* converterTemplate, KorgPCG* pcg, EPatchMode
 	{
 		str.erase(std::remove_if(str.begin(), str.end(), ::isspace), str.end());
 	};
+
+	const bool isExtreme = (pcg->model == EnumKorgModel::KORG_TRITON_EXTREME);
+
+	auto acceptKnownBug = [&](EKnownVSTBug bug)
+	{
+		s_knownVSTBugs[bug].insert(unitTestFolder + subfolder + "/" + patchRefName);
+		return true;
+	};
+
+	auto isMossTimbre = [&](int timbreId)
+	{
+		return (isExtreme && type == EPatchMode::Combi && itemData[224 + timbreId * 28 + 1] == 5);
+	};
+
+	const bool hasPlaceholderName = (isExtreme && pcgBankLetter == "E"
+		&& (std::string(refGeneralInfo["name"].GetString()).rfind(type == EPatchMode::Combi ? "InitialCombiE" : "InitialProgE", 0) == 0));
 
 	auto compareFields = [&](auto& fieldName, auto& refField, auto& generatedField)
 	{
@@ -127,6 +175,16 @@ bool doUnitTest(const PCG_Converter* converterTemplate, KorgPCG* pcg, EPatchMode
 			|| std::string(fieldName).find("user_sample_name_osc") != std::string::npos)
 			continue;
 
+		if (std::string(fieldName) == "number" || std::string(fieldName) == "triton_program_number")
+		{
+			if (generatedGeneralInfo[fieldName].GetInt() != pcgProgId)
+			{
+				outLog.append("\terror: General Info " + std::string(fieldName) + ": " + std::to_string(generatedGeneralInfo[fieldName].GetInt()) + "\n");
+				bErrors = true;
+			}
+			continue;
+		}
+
 		if (std::string(fieldName).find("timbres") != std::string::npos)
 		{
 			auto refTimbres = refGeneralInfo[fieldName].GetArray();
@@ -144,6 +202,13 @@ bool doUnitTest(const PCG_Converter* converterTemplate, KorgPCG* pcg, EPatchMode
 					if (std::string(subFieldName).find("bank_name") == std::string::npos
 						&& std::string(subFieldName).find("user_sample_name_osc") == std::string::npos)
 					{
+						if (std::string(subFieldName) == "program_number" && isMossTimbre(timbreId)
+							&& refTimbre[subFieldName].GetInt() == itemData[224 + timbreId * 28] && genTimbre[subFieldName].GetInt() == 0)
+						{
+							acceptKnownBug(EKnownVSTBug::MossTimbre);
+							continue;
+						}
+
 						auto success = compareFields(subFieldName, refTimbre[subFieldName], genTimbre[subFieldName]);
 						if (!success)
 						{
@@ -157,6 +222,13 @@ bool doUnitTest(const PCG_Converter* converterTemplate, KorgPCG* pcg, EPatchMode
 		}
 		else
 		{
+			const std::string field = fieldName;
+			if (hasPlaceholderName && (field == "name" || field == "category" || field == "categoryIndex"))
+			{
+				acceptKnownBug(EKnownVSTBug::BankEPlaceholderName);
+				continue;
+			}
+
 			auto success = compareFields(fieldName, refGeneralInfo[fieldName], generatedGeneralInfo[fieldName]);
 			if (!success)
 				outLog.append("\n");
@@ -168,10 +240,86 @@ bool doUnitTest(const PCG_Converter* converterTemplate, KorgPCG* pcg, EPatchMode
 
 	removeStrSpaces(refPresetName);
 	removeStrSpaces(generatedPresetName);
-	assert(refPresetName.compare(generatedPresetName.c_str()) == 0);
+	assert(hasPlaceholderName || refPresetName.compare(generatedPresetName.c_str()) == 0);
 
 	auto refParams = refJson["dsp_settings"].GetArray();
 	auto generatedParams = generatedJson["dsp_settings"].GetArray();
+
+
+	struct TimbreDrumKit
+	{
+		bool isDrum = false;
+		int kit = -1;
+		bool isRefEmpty = true;
+	};
+	std::map<int, TimbreDrumKit> timbreKits;
+
+	auto splitTimbreParam = [](const std::string& paramName, int& outTimbre, std::string& outName)
+	{
+		const std::string prefix = "combi_timbre_";
+		if (paramName.rfind(prefix, 0) != 0)
+			return false;
+		outTimbre = atoi(paramName.substr(prefix.size(), 1).c_str());
+		outName = paramName.substr(prefix.size() + 2);
+		return true;
+	};
+
+	const std::string kDrumKitParam = "user_drumkit_parameter_";
+	const std::string kDrumKitNoParam = "osc_1_hi_sample_no.";
+
+	auto getEmptyDrumKitValue = [&](const std::string& name)
+	{
+		if (name.rfind(kDrumKitParam + "name_", 0) == 0)
+			return static_cast<int>(' ');
+		return name.find("velocity_sample_switch") != std::string::npos ? 1 : 0;
+	};
+
+	if (isExtreme && type == EPatchMode::Combi)
+	{
+		int timbre = 0;
+		std::string name;
+		for (auto& param : generatedParams)
+		{
+			if (!splitTimbreParam(param["key"].GetString(), timbre, name))
+				continue;
+			if (name == "common_oscillator_mode")
+				timbreKits[timbre].isDrum = param["value"].GetInt() == 2;
+			else if (name == kDrumKitNoParam)
+				timbreKits[timbre].kit = param["value"].GetInt();
+		}
+		for (auto& param : refParams)
+		{
+			if (splitTimbreParam(param["key"].GetString(), timbre, name) && name.rfind(kDrumKitParam, 0) == 0 && param["value"].GetInt() != getEmptyDrumKitValue(name))
+				timbreKits[timbre].isRefEmpty = false;
+		}
+	}
+
+	auto isKnownParamDifference = [&](const std::string& paramName, int refVal, int generatedVal)
+	{
+		int timbre = 0;
+		std::string name;
+		if (!isExtreme || !splitTimbreParam(paramName, timbre, name))
+			return false;
+
+		if (isMossTimbre(timbre - 1) && generatedVal == 0
+			&& ((name == "program_bank" && refVal == 4) || (name == "program_no" && refVal == itemData[224 + (timbre - 1) * 28])))
+			return acceptKnownBug(EKnownVSTBug::MossTimbre);
+
+		if (name == "program_bank" && generatedVal >= 5 && generatedVal <= 15 && refVal == generatedVal - 1)
+			return acceptKnownBug(EKnownVSTBug::GMBankIndex);
+
+		const auto& drumKit = timbreKits[timbre];
+		if (drumKit.isDrum)
+		{
+			if (name == kDrumKitNoParam && refVal >= 64 && refVal <= 152 && generatedVal == Helpers::convertDrumKitNo(refVal))
+				return acceptKnownBug(EKnownVSTBug::RawDrumKitNumber);
+
+			if (name.rfind(kDrumKitParam, 0) == 0 && drumKit.isRefEmpty && Helpers::isGMDrumKit(drumKit.kit))
+				return acceptKnownBug(EKnownVSTBug::EmptyGMDrumKit);
+		}
+
+		return false;
+	};
 
 	bool bPrintErrorHeader = true;
 
@@ -230,7 +378,7 @@ bool doUnitTest(const PCG_Converter* converterTemplate, KorgPCG* pcg, EPatchMode
 			&& !isIgnoredParamForUnitTest(refParamName))
 		{
 			auto generatedParamVal = generatedParam["value"].GetInt();
-			if (refParamVal != generatedParamVal)
+			if (refParamVal != generatedParamVal && !isKnownParamDifference(refParamName, refParamVal, generatedParamVal))
 			{
 				if (bPrintErrorHeader)
 				{
@@ -253,26 +401,43 @@ bool doUnitTest(const PCG_Converter* converterTemplate, KorgPCG* pcg, EPatchMode
 	return !bErrors;
 }
 
+static std::filesystem::path findUnitTestFolder()
+{
+	for (auto folder = getExecutableFolder(); ; folder = folder.parent_path())
+	{
+		if (std::filesystem::is_directory(folder / "UnitTest"))
+			return folder / "UnitTest";
+		if (folder == folder.parent_path())
+			return {};
+	}
+}
+
 void doUnitTests()
 {
-	auto processTests = [](const std::string& subfolder, auto type)
+	const auto unitTestFolder = findUnitTestFolder();
+
+	auto processTests = [&](const std::string& factoryName, const std::string& subfolder, auto type)
 	{
-		const std::string unitTestFolderRoot = "..\\..\\UnitTest\\" + subfolder + "\\";
-		const std::string refPCGPath = "Data\\Factory_" + subfolder + ".PCG";
+		const std::string unitTestFolderRoot = (unitTestFolder / subfolder).string() + "/";
+		const std::string refPCGPath = (getDataPath() / ("Factory_" + factoryName + ".PCG")).string();
 
 		EnumKorgModel model;
 		auto* pcg = LoadTritonPCG(refPCGPath.c_str(), model);
-		assert(pcg);
+		if (!pcg)
+		{
+			std::cerr << "Couldn't load " << refPCGPath << "\n";
+			return;
+		}
 
-		assert((subfolder == "Triton" && model == EnumKorgModel::KORG_TRITON)
-			|| (subfolder == "TritonExtreme" && model == EnumKorgModel::KORG_TRITON_EXTREME));
+		assert((factoryName == "Triton" && model == EnumKorgModel::KORG_TRITON)
+			|| (factoryName == "TritonExtreme" && model == EnumKorgModel::KORG_TRITON_EXTREME));
 
 		auto converterTemplate = PCG_Converter(pcg->model, pcg, "");
 
 		std::string typeStr = type == EPatchMode::Combi ? "Combi" : "Program";
 		std::cout << "\n### Unit Tests for: " << subfolder << " - " << typeStr << "### \n";
 
-		const std::string unitTestsFolder = unitTestFolderRoot + typeStr + "\\";
+		const std::string unitTestsFolder = unitTestFolderRoot + typeStr + "/";
 
 		for (const auto& entry : std::filesystem::directory_iterator(unitTestsFolder))
 		{
@@ -282,18 +447,13 @@ void doUnitTests()
 			if (entry.path().extension() != ".patch")
 				continue;
 
-			auto filename = entry.path().filename().string();
-			auto pcg_bank = filename.substr(0, 1);
-			auto pcg_program = atoi(filename.substr(1, 3).c_str());
-
-			std::stringstream patchNameStrm;
-			patchNameStrm << pcg_bank << std::setw(3) << std::setfill('0') << pcg_program;
-
-			auto patchName = patchNameStrm.str();;
-			patchNameStrm << ".patch";
+			const auto filename = entry.path().filename().string();
+			const auto patchName = entry.path().stem().string();
+			const auto pcg_bank = patchName.substr(0, patchName.size() - 3);
+			const auto pcg_program = atoi(patchName.substr(patchName.size() - 3).c_str());
 
 			std::string outLog;
-			auto retValue = doUnitTest(&converterTemplate, pcg, type, unitTestFolderRoot, pcg_bank, pcg_program, patchNameStrm.str(), outLog);
+			auto retValue = doUnitTest(&converterTemplate, pcg, type, unitTestFolderRoot, pcg_bank, pcg_program, filename, outLog);
 
 			std::cout << patchName << (retValue ? ": OK " : ": ERRORS:\n");
 
@@ -302,12 +462,30 @@ void doUnitTests()
 		}
 	};
 
+	if (unitTestFolder.empty())
+	{
+		std::cerr << "\nUnitTest folder not found in the parents of " << getExecutableFolder().string() << ": skipping the comparisons with the VST patches\n";
+		return;
+	}
+
 	auto t1 = std::chrono::high_resolution_clock::now();
 
-	processTests("TritonExtreme", EPatchMode::Combi);
-	processTests("TritonExtreme", EPatchMode::Program);
-	processTests("Triton", EPatchMode::Combi);
-	processTests("Triton", EPatchMode::Program);
+	processTests("TritonExtreme", "TritonExtreme", EPatchMode::Combi);
+	processTests("TritonExtreme", "TritonExtreme", EPatchMode::Program);
+
+	// Optional: larger set of unit tests (not on github)
+	if (std::filesystem::exists(unitTestFolder / "TritonExtreme_Extra"))
+	{
+		processTests("TritonExtreme", "TritonExtreme_Extra", EPatchMode::Combi);
+		processTests("TritonExtreme", "TritonExtreme_Extra", EPatchMode::Program);
+	}
+
+	processTests("Triton", "Triton", EPatchMode::Combi);
+	processTests("Triton", "Triton", EPatchMode::Program);
+
+	std::cout << "\n\nKnown VST bugs, accepted by the tests (see EKnownVSTBug):\n";
+	for (auto& [bug, patches] : s_knownVSTBugs)
+		std::cout << "\t" << kKnownVSTBugNames.at(bug) << ": " << patches.size() << " patch(es)\n";
 
 	auto t2 = std::chrono::high_resolution_clock::now();
 	std::chrono::duration<double, std::milli> ms_double = t2 - t1;

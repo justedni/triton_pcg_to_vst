@@ -85,7 +85,7 @@ T readBytes(std::ifstream& stream)
 }
 
 namespace fs = std::filesystem;
-fs::path getDataPath()
+fs::path getExecutableFolder()
 {
 	fs::path exePath;
 
@@ -102,13 +102,20 @@ fs::path getDataPath()
 	exePath = fs::read_symlink("/proc/self/exe");
 #endif
 
-	fs::path exeDir = exePath.parent_path();
+	return exePath.parent_path();
+}
+
+fs::path getDataPath()
+{
+	const auto exeDir = getExecutableFolder();
 
 #ifdef __APPLE__
-	return exeDir.parent_path() / "Resources" / "Data";
-#else
-	return exeDir / "Data";
+	const auto bundlePath = exeDir.parent_path() / "Resources" / "Data";
+	if (fs::exists(bundlePath))
+		return bundlePath;
 #endif
+
+	return exeDir / "Data";
 }
 
 bool PCG_Converter::retrieveTemplatesData()
@@ -677,6 +684,24 @@ void PCG_Converter::patchEffect(EPatchMode mode, PCG_Converter::ParamList& conte
 	}
 }
 
+void PCG_Converter::clearIFX(EPatchMode mode, PCG_Converter::ParamList& content, const std::string& fxPrefix)
+{
+	for (auto& conversion : program_ifx_conversions)
+	{
+		int value = 0;
+		if (conversion.jsonParam == "pan")
+			value = 64;
+		else if (conversion.jsonParam == "chain")
+			value = 1;
+
+		patchValue(mode, content, fxPrefix + "_" + conversion.jsonParam, value);
+	}
+
+	constexpr int specificParamsCount = 25;
+	for (int i = 0; i < specificParamsCount; i++)
+		patchValue(mode, content, utils::string_format("%s_specific_parameter_%d_24", fxPrefix.c_str(), i), 0);
+}
+
 PCG_Converter::ProgParam* PCG_Converter::findParamByKey(EPatchMode mode, PCG_Converter::ParamList& content, const std::string& key)
 {
 	auto& m = (mode == EPatchMode::Combi) ? m_mapCombi_keyToId : m_mapProgram_keyToId;
@@ -739,6 +764,26 @@ void PCG_Converter::patchCombiUnusedValues(PCG_Converter::ParamList& content, co
 	}
 }
 
+unsigned char* PCG_Converter::findGMProgram(int bankId, int programId)
+{
+	constexpr int gmBank = 6;
+	constexpr int gmDrumBank = 16;
+
+	if (bankId == gmDrumBank)
+		programId = Helpers::getGMDrumProgram(programId);
+
+	auto find = [&](int bank)
+	{
+		return std::find_if(m_mappedGMInfo.begin(), m_mappedGMInfo.end(), [&](auto& e) { return e.bankId == bank && e.programId == programId; });
+	};
+
+	auto found = find(bankId);
+	if (found == m_mappedGMInfo.end() && bankId > gmBank && bankId < gmDrumBank)
+		found = find(gmBank);
+
+	return found != m_mappedGMInfo.end() ? (unsigned char*)m_gmData.data() + found->dataOffset : nullptr;
+}
+
 void PCG_Converter::patchProgramUnusedValues(EPatchMode mode, PCG_Converter::ParamList& content, const std::string& prefix)
 {
 	struct NameValue { std::string name; int value; };
@@ -799,9 +844,14 @@ void PCG_Converter::patchProgramUnusedValues(EPatchMode mode, PCG_Converter::Par
 				switch (assignedKnob)
 				{
 				case 7: // Volume
+				case 36:
 					found->value = 100;
 					break;
+				case 5:
 				case 10: // Expression
+				case 40:
+				case 120:
+				case 122:
 					found->value = 127;
 					break;
 				case 8: // Post IFX Pan
@@ -815,6 +865,20 @@ void PCG_Converter::patchProgramUnusedValues(EPatchMode mode, PCG_Converter::Par
 				case 19: // Filter/Amp Release
 				case 20: // LFO1 Speed
 				case 21: // LFO1 Pitch Depth
+				case 22:
+				case 37:
+				case 39:
+				case 45:
+				case 99:
+				case 100:
+				case 101:
+				case 102:
+				case 103:
+				case 104:
+				case 105:
+				case 106:
+				case 107:
+				case 108:
 					found->value = 64;
 					break;
 				default:
@@ -855,8 +919,18 @@ void PCG_Converter::patchSharedConversions(EPatchMode mode, PCG_Converter::Param
 		}
 	}
 
+	auto isDoubleSizeEffect = [](int effectId) { return effectId >= 90 && effectId <= 102; };
+	int previousEffectId = 0;
+
 	for (auto& ifx_struct : program_ifx_offsets)
 	{
+		if (isDoubleSizeEffect(previousEffectId))
+		{
+			clearIFX(mode, content, utils::string_format("%sifx%d", prefix.c_str(), ifx_struct.id));
+			previousEffectId = 0;
+			continue;
+		}
+
 		for (auto& conversion : program_ifx_conversions)
 		{
 			if (conversion.jsonParam.empty())
@@ -874,6 +948,7 @@ void PCG_Converter::patchSharedConversions(EPatchMode mode, PCG_Converter::Param
 
 			if (info.jsonParam.find("effect_type") != std::string::npos)
 			{
+				previousEffectId = pcgVal;
 				auto fxprefix = utils::string_format("%sifx%d", prefix.c_str(), ifx_struct.id);
 				patchEffect(mode, content, ifx_struct.startOffset, data, pcgVal, fxprefix);
 			}
@@ -1198,6 +1273,8 @@ void PCG_Converter::patchCombiToStream(int bankId, int presetId, const std::stri
 
 			if (jsonName.find("hi_bank") != std::string::npos || jsonName.find("low_bank") != std::string::npos)
 				pcgVal = convertOSCBank(pcgVal, jsonName, data);
+			else if (conversion.jsonParam == "status" && pcgVal != 0)
+				pcgVal = 1;
 
 			patchValue(mode, content, jsonName, pcgVal);
 
@@ -1227,8 +1304,10 @@ void PCG_Converter::patchCombiToStream(int bankId, int presetId, const std::stri
 		auto* progBank = findDependencyBank(m_pcg, prog.bank);
 		if (!progBank)
 		{
+			const bool bExpectedInPCG = !Helpers::isGMBank(prog.bank) && prog.bank != 5;
+
 			static bool bWarnAboutFactoryBanks = true;
-			if (bWarnAboutFactoryBanks)
+			if (bWarnAboutFactoryBanks && bExpectedInPCG)
 			{
 				if (!m_pcg->Program)
 					log("  Important: this PCG doesn't contain any Programs -> defaulting to factory PCG\n");
@@ -1255,16 +1334,8 @@ void PCG_Converter::patchCombiToStream(int bankId, int presetId, const std::stri
 		else if (Helpers::isGMBank(prog.bank))
 		{
 			// GM Banks are not saved in the PCG, we need to retrieve it ourselves
-			auto found = std::find_if(m_mappedGMInfo.begin(), m_mappedGMInfo.end(), [&](auto& e) { return prog.bank == e.bankId && prog.program == e.programId; });
-			if (found == m_mappedGMInfo.end() && prog.bank > 6)
+			if (unsigned char* data = findGMProgram(prog.bank, prog.program))
 			{
-				// No specific variation for that GM bank, try to fallback to regular GM bank instead
-				found = std::find_if(m_mappedGMInfo.begin(), m_mappedGMInfo.end(), [&](auto& e) { return e.bankId == 6 && prog.program == e.programId; });
-			}
-			
-			if (found != m_mappedGMInfo.end())
-			{
-				unsigned char* data = (unsigned char*)m_gmData.data() + found->dataOffset;
 				auto depProgName = std::string((char*)data, 16);
 				patchInnerProgram(content, prefix, data, depProgName, EPatchMode::Combi);
 				programName = depProgName;

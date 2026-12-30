@@ -70,6 +70,17 @@ bool Helpers::isGMDrumKit(int vstDrumKitNo)
 	return (vstDrumKitNo >= 144 && vstDrumKitNo <= 152);
 }
 
+int Helpers::getGMDrumProgram(int program)
+{
+	if (program >= 64)
+		return 0; // Standard
+	if (program == 24)
+		return 24; // Electronic (25-31: Analog)
+	if (program > 24 && program < 32)
+		return 25;
+	return program - (program % 8);
+}
+
 std::string Helpers::pcgProgBankIdToLetter(int bankId)
 {
 	auto found = std::find_if(bank_definitions.begin(), bank_definitions.end(), [&bankId](auto& e) { return e.shortId == bankId; });

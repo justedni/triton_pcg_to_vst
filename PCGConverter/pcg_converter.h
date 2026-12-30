@@ -7,12 +7,16 @@
 #include <functional>
 #include <optional>
 #include <map>
+#include <filesystem>
 
 struct KorgPCG;
 struct KorgBank;
 enum class EnumKorgModel : uint8_t;
 enum class EPatchMode : uint8_t;
 enum class EVarType : uint8_t { Signed, Unsigned };
+
+std::filesystem::path getExecutableFolder();
+std::filesystem::path getDataPath();
 
 struct Byte
 {
@@ -99,6 +103,8 @@ public:
 
 	static int getPCGValue(unsigned char* data, TritonStruct& info);
 
+	static unsigned char* findGMProgram(int bankId, int programId);
+
 	void utils_convertGMProgramsToBin(const std::string& sourceFolder, const std::string& outFile);
 
 private:
@@ -113,6 +119,7 @@ private:
 	void patchInnerProgram(ParamList& content, const std::string& prefix, unsigned char* data, const std::string& progName, EPatchMode mode);
 	void patchSharedConversions(EPatchMode mode, ParamList& content, const std::string& prefix, unsigned char* data);
 	void patchEffect(EPatchMode mode, ParamList& content, int dataOffset, unsigned char* data, int effectId, const std::string& prefix);
+	void clearIFX(EPatchMode mode, ParamList& content, const std::string& fxPrefix);
 	void patchArpeggiator(ParamList& content, const std::string& prefix, const std::string& patternNoKey, unsigned char* data, EPatchMode mode);
 	void patchDrumKit(ParamList& content, const std::string& prefix, unsigned char* data, EPatchMode mode);
 

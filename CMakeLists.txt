@@ -61,6 +61,24 @@ target_include_directories(${PROJECT_NAME}_cli PRIVATE
     ./PCGConverter
 )
 
+get_property(IS_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(IS_MULTI_CONFIG)
+    set(DATA_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/Data")
+else()
+    set(DATA_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/Data")
+endif()
+
+file(GLOB DATA_FILES "${CMAKE_CURRENT_SOURCE_DIR}/Resources/*.*")
+
+add_custom_target(${PROJECT_NAME}_data
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${DATA_OUTPUT_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DATA_FILES} "${DATA_OUTPUT_DIR}"
+    COMMENT "Copying the resources to the Data folder..."
+    VERBATIM
+)
+
+add_dependencies(${PROJECT_NAME}_cli ${PROJECT_NAME}_data)
+
 find_package(Qt6 REQUIRED COMPONENTS
     Core
     Gui
@@ -71,6 +89,8 @@ add_executable(${PROJECT_NAME}_gui
     ${SOURCES_QT_APP}
     ${SOURCES_CONVERTER}
 )
+
+add_dependencies(${PROJECT_NAME}_gui ${PROJECT_NAME}_data)
 
 target_link_libraries(${PROJECT_NAME}_gui PRIVATE
     Qt6::Core
@@ -124,23 +144,6 @@ if(WIN32)
             "$<TARGET_FILE_DIR:${PROJECT_NAME}_gui>/styles/"
         COMMENT "Copying styles plugin..."
     )
-
-    file(GLOB BIN_RESOURCES "${CMAKE_CURRENT_SOURCE_DIR}/Resources/*.*")
-    if(BIN_RESOURCES)
-        add_custom_command(TARGET ${PROJECT_NAME}_gui POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}_gui>/Data"
-            COMMENT "Creating Data directory..."
-        )
-        
-        foreach(BIN_FILE ${BIN_RESOURCES})
-            add_custom_command(TARGET ${PROJECT_NAME}_gui POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${BIN_FILE}"
-                    "$<TARGET_FILE_DIR:${PROJECT_NAME}_gui>/Data/"
-                COMMENT "Copying ${BIN_FILE} to Data folder..."
-            )
-        endforeach()
-    endif()
 endif()
 
 
@@ -178,25 +181,6 @@ if(APPLE)
             -always-overwrite
         COMMENT "Running macdeployqt to bundle Qt frameworks..."
     )
-endif()
-
-if(UNIX AND NOT APPLE)
-    file(GLOB BIN_RESOURCES "${CMAKE_CURRENT_SOURCE_DIR}/Resources/*.*")
-    if(BIN_RESOURCES)
-        add_custom_command(TARGET ${PROJECT_NAME}_gui POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}_gui>/Data"
-            COMMENT "Creating Data directory for Linux..."
-        )
-
-        foreach(BIN_FILE ${BIN_RESOURCES})
-            add_custom_command(TARGET ${PROJECT_NAME}_gui POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${BIN_FILE}"
-                    "$<TARGET_FILE_DIR:${PROJECT_NAME}_gui>/Data/"
-                COMMENT "Copying ${BIN_FILE} to Linux Data folder..."
-            )
-        endforeach()
-    endif()
 endif()
 
 install(TARGETS ${PROJECT_NAME}_cli ${PROJECT_NAME}_gui

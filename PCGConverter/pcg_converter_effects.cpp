@@ -891,7 +891,7 @@ void PCG_Converter::initEffectConversions()
 		{ "L Delay Time [msec]"       , "5_24", 12, 0, 7, EVarType::Unsigned, 13, 0, 7 },
 		{ "R Delay Time [msec]"       , "6_24", 14, 0, 7, EVarType::Unsigned, 15, 0, 7 },
 		{ "Wet/Dry"                   , "7_24", 7 , 0, 7, EVarType::Unsigned },
-		{ "Wet/Dry: Src"              , "8_24", 8 , 0, 7, EVarType::Unsigned },
+		{ "Wet/Dry: Src"              , "8_24", 8 , 0, 6, EVarType::Unsigned },
 		{ "Wet/Dry: Amt"              , "9_24", 9 , 0, 7, EVarType::Signed },
 		{ "Feedback"                  , "10_24", 3 , 0, 7, EVarType::Signed },
 		{ "High Damp [%]"             , "11_24", 4 , 0, 7, EVarType::Unsigned },
