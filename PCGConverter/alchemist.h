@@ -72,6 +72,7 @@ const Quad QUAD_ABK1 = { { 'A', 'B', 'K', '1' } };
 const Quad QUAD_GLB1 = { { 'G', 'L', 'B', '1' } };
 const Quad QUAD_CSM1 = { { 'C', 'S', 'M', '1' } }; /* Triton keyboard */
 const Quad QUAD_DIV1 = { { 'D', 'I', 'V', '1' } }; /* Triton rack */
+const Quad QUAD_INI1 = { { 'I', 'N', 'I', '1' } }; /* Triton Extreme: names of the banks */
 
 void InitChunk(Chunk* chunk);
 void InitKorgItem(KorgItem* item, unsigned long recordsize);

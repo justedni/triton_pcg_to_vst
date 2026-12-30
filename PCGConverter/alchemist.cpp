@@ -383,6 +383,9 @@ KorgPCG* LoadTritonPCG(const char* file, EnumKorgModel& out_model) {
 				*blockptr = CreateKorgBlock(c1->quad, c1->size, c1->data);
 			}
 		}
+		else if (!QuadCmp(c1->quad, QUAD_INI1)) {
+			// INI1 chunks contain the names of the banks (not needed). They are Triton Extreme-only.
+		}
 		else {
 			fprintf(stderr, "BAD QUAD \"%c%c%c%c\"\n", c1->quad.data[0], c1->quad.data[1], c1->quad.data[2], c1->quad.data[3]);
 		}
