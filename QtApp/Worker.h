@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <QObject>
 
 enum class EnumKorgModel : uint8_t;

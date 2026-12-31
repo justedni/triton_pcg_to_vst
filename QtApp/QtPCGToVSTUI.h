@@ -3,6 +3,7 @@
 #include <QtWidgets/QMainWindow>
 #include "ui_QtPCGToVSTUI.h"
 
+#include <cstdint>
 #include <vector>
 
 class QCheckBox;
